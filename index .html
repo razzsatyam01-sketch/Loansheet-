@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LoanSheet</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: '#0D9488',
+            darkbrand: '#0F766E',
+            lightbg: '#F8FAFC'
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    .active-tab { border-bottom: 2px solid #0D9488; color: #0D9488; }
+    .calc-sub-tab.active { background-color: #0D9488; color: white; }
+  </style>
+</head>
+<body class="bg-lightbg font-sans pb-24 text-gray-800">
+
+<!-- SERVICE WORKER SCRIPT FOR OFFLINE -->
+<script>
+const swCode = `
+const CACHE_NAME = 'loansheet-cache-v1';
+const ASSETS = [
+  '/',
+  '/index.html',
+  'https://cdn.tailwindcss.com',
+  'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css'
+];
+
+self.addEventListener('install', e => {
+  e.waitUntil(
+    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS))
+  );
+});
+
+self.addEventListener('fetch', e => {
+  e.respondWith(
+    caches.match(e.request).then(response => {
+      return response || fetch(e.request);
+    })
+  );
+});
+`;
+
+function initServiceWorker() {
+  if ('serviceWorker' in navigator) {
+    const blob = new Blob([swCode], {type: 'application/javascript'});
+    const swUrl = URL.createObjectURL(blob);
+    navigator.serviceWorker.register(swUrl);
+  }
+}
+initServiceWorker();
+</script>
+
+<div id="app" class="max-w-md mx-auto">
+  
+  <!-- HEADER -->
+  <header class="p-4 bg-white flex items-center justify-between border-b sticky top-0 z-10 shadow-sm">
+    <div class="flex items-center gap-2">
+      <i class="fa-solid fa-book-open text-brand text-xl"></i>
+      <h1 class="text-xl font-bold">LoanSheet</h1>
+    </div>
+    <button onclick="openReminderModal()" class="relative">
+      <i class="fa-regular fa-bell text-gray-600"></i>
+      <span id="reminder-badge" class="bg-red-500 text-white text-[10px] rounded-full px-1.5 py-0.5 absolute -top-1.5 -right-2 hidden">0</span>
+    </button>
+  </header>
+
+  <!-- Main Content Area -->
+  <main class="flex-1 p-4">
+
+    <!-- ACCOUNTS TABS -->
+    <div id="tab-accounts" class="calc-section">
+      <div class="flex items-center gap-2 mb-4">
+        <!-- Search & Voice -->
+        <div class="flex items-center flex-1 bg-white p-2 rounded-lg border focus-within:border-brand">
+          <i class="fa-solid fa-magnifying-glass text-gray-400"></i>
+          <input type="text" id="searchInput" placeholder="Naam khohein..." oninput="renderApp()" class="w-full ml-2 focus:outline-none text-sm">
+          <button onclick="startVoiceInput()" class="ml-2 pr-1 text-gray-500 hover:text-brand">
+            <i class="fa-solid fa-microphone text-xs"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- STATUS TABS -->
+      <div id="tab-counts" class="flex gap-1 overflow-x-auto pb-2 mb-4">
+        <button onclick="filterBy('all')" class="px-3 py-1.5 text-xs font-semibold rounded-full bg-white border filter-btn active" data-filter="all">All</button>
+        <button onclick="filterBy('active')" class="px-3 py-1.5 text-xs font-semibold rounded-full bg-white border filter-btn" data-filter="active">Active</button>
+        <button onclick="filterBy('dueSoon')" class="px-3 py-1.5 text-xs font-semibold rounded-full bg-white border filter-btn" data-filter="dueSoon">Due Soon</button>
+        <button onclick="filterBy('overdue')" class="px-3 py-1.5 text-xs font-semibold rounded-full bg-white border filter-btn" data-filter="overdue">Overdue</button>
+        <button onclick="filterBy('paidOff')" class="px-3 py-1.5 text-xs font-semibold rounded-full bg-white border filter-btn" data-filter="paidOff">Paid Off</button>
+      </div>
+
+      <!-- Overdue Banner -->
+      <div id="overdueBanner" class="bg-red-50 border border-red-200 text-red-600 p-3 rounded-lg flex items-center justify-between text-xs font-semibold mb-4 hidden">
+        <span><i class="fa-solid fa-circle-exclamation mr-1"></i> Kuch khatay overdue hain, turant dhyaan dein.</span>
+        <button onclick="filterBy('overdue')" class="underline">View</button>
+      </div>
+
+      <!-- LIST -->
+      <div id="borrowerList" class="space-y-3">
+        <!-- Dynamic content -->
+      </div>
+    </div>
+
+    <!-- CALCULATOR TABS -->
+    <div id="tab-calculator" class="calc-section hidden">
+      <!-- Sub-tabs for Calculators -->
+      <div class="flex rounded-lg overflow-hidden bg-white border mb-4">
+        <button onclick="switchCalcTab('emi')" class="calc-sub-tab flex-1 py-2 text-xs font-semibold active">EMI</button>
+        <button onclick="switchCalcTab('sip')" class="calc-sub-tab flex-1 py-2 text-xs font-semibold">SIP</button>
+        <button onclick="switchCalcTab('lumpsum')" class="calc-sub-tab flex-1 py-2 text-xs font-semibold">Lumpsum</button>
+      </div>
+
+      <!-- EMI CALCULATOR -->
+      <div id="calc-emi" class="calc-panel space-y-4">
+        <div class="bg-white p-4 rounded-xl border space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-gray-700">Mul Dhan (Principal Amount ₹)</label>
+            <input type="number" id="emiPrincipal" value="100000" oninput="calculateEMI()" class="w-full mt-1 p-2 border rounded-md">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-gray-700">Byaj Dar (% Par Year)</label>
+            <input type="number" id="emiRate" value="10" step="any" oninput="calculateEMI()" class="w-full mt-1 p-2 border rounded-md">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-gray-700">Samay (Mahine/Months)</label>
+            <input type="number" id="emiMonths" value="12" oninput="calculateEMI()" class="w-full mt-1 p-2 border rounded-md">
+          </div>
+        </div>
+
+        <!-- Result Card -->
+        <div class="bg-brand text-white p-4 rounded-xl shadow-md text-center">
+          <div class="text-xs text-white/80">Har Mahine ka EMI</div>
+          <div class="text-3xl font-bold mt-1" id="emiResult">₹0</div>
+          <div class="grid grid-cols-2 gap-2 mt-4 pt-4 border-t border-white/20 text-xs">
+            <div>
+              <div class="text-white/80">Kull Byaj</div>
+              <div class="font-bold" id="emiTotalInterest">₹0</div>
+            </div>
+            <div>
+              <div class="text-white/80">Kull Bhugtan</div>
+              <div class="font-bold" id="emiTotalPayment">₹0</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SIP CALCULATOR -->
+      <div id="calc-sip" class="calc-panel space-y-4 hidden">
+        <div class="bg-white p-4 rounded-xl border space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-gray-700">Masihi Nivesh (Monthly Deposit ₹)</label>
+            <input type="number" id="sipAmount" value="5000" oninput="calculateSIP()" class="w-full mt-1 p-2 border rounded-md">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-gray-700">Expected Return (%)</label>
+            <input type="number" id="sipRate" value="12" step="any" oninput="calculateSIP()" class="w-full mt-1 p-2 border rounded-md">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-gray-700">Samay (Saal/Years)</label>
+            <input type="number" id="sipYears" value="10" oninput="calculateSIP()" class="w-full mt-1 p-2 border rounded-md">
+          </div>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border space-y-4 shadow-sm text-center">
+          <div class="text-xs text-gray-500">Kull Nivesh (Invested)</div>
+          <div class="text-xl font-bold text-gray-800" id="sipInvested">₹0</div>
+          <div class="text-xs text-gray-500">Est. Returns</div>
+          <div class="text-xl font-bold text-brand" id="sipReturns">₹0</div>
+          <div class="text-xs text-gray-500">Kull Value</div>
+          <div class="text-2xl font-bold text-darkbrand" id="sipTotal">₹0</div>
+        </div>
+      </div>
+
+      <!-- LUMPSUM CALCULATOR -->
+      <div id="calc-lumpsum" class="calc-panel space-y-4 hidden">
+        <div class="bg-white p-4 rounded-xl border space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-gray-700">Ekbar Nivesh (One-time Investment ₹)</label>
+            <input type="number" id="lumpAmount" value="50000" oninput="calculateLumpsum()" class="w-full mt-1 p-2 border rounded-md">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-gray-700">Expected Return (%)</label>
+            <input type="number" id="lumpRate" value="12" step="any" oninput="calculateLumpsum()" class="w-full mt-1 p-2 border rounded-md">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-gray-700">Samay (Saal/Years)</label>
+            <input type="number" id="lumpYears" value="5" oninput="calculateLumpsum()" class="w-full mt-1 p-2 border rounded-md">
+          </div>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border space-y-4 shadow-sm text-center">
+          <div class="text-xs text-gray-500">Kull Nivesh (Invested)</div>
+          <div class="text-xl font-bold text-gray-800" id="lumpInvested">₹0</div>
+          <div class="text-xs text-gray-500">Est. Returns</div>
+          <div class="text-xl font-bold text-brand" id="lumpReturns">₹0</div>
+          <div class="text-xs text-gray-500">Kull Value</div>
+          <div class="text-2xl font-bold text-darkbrand" id="lumpTotal">₹0</div>
+        </div>
+      </div>
+
+    </div>
+
+  </main>
+
+  <!-- BOTTOM NAV -->
+  <nav class="fixed bottom-0 max-w-md w-full bg-white border-t flex justify-around p-2 z-20">
+    <button id="nav-accounts" onclick="switchNav('accounts')" class="flex flex-col items-center gap-1 active">
+      <i class="fa-solid fa-address-book text-brand"></i>
+      <span class="text-[10px] font-semibold">Khata</span>
+    </button>
+    <button onclick="openBorrowerModal()" class="bg-brand text-white p-2.5 rounded-full -mt-4 shadow-lg border-2 border-white">
+      <i class="fa-solid fa-plus font-bold"></i>
+    </button>
+    <button id="nav-calculator" onclick="switchNav('calculator')" class="flex flex-col items-center gap-1">
+      <i class="fa-solid fa-calculator text-gray-500"></i>
+      <span class="text-[10px] font-semibold">Calculator</span>
+    </button>
+  </nav>
+
+  <!-- Borrowers Modal -->
+  <div id="borrowerModal" class="hidden fixed inset-0 bg-white z-50 p-4 overflow-y-auto">
+    <div class="flex items-center justify-between mb-4">
+      <h3 id="modalTitle" class="text-lg font-bold">Naya Khata</h3>
+      <button onclick="closeBorrowerModal()" class="text-xl">×</button>
+    </div>
+    <input type="hidden" id="borrowerId">
+
+    <div class="space-y-4">
+      <div>
+        <label class="block text-xs font-semibold text-gray-700">Naam *</label>
+        <input type="text" id="borrowerName" class="w-full mt-1 p-2 border rounded-md" required>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-gray-700">Amt *</label>
+        <input type="number" id="borrowerAmount" class="w-full mt-1 p-2 border rounded-md" required>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-gray-700">Byaj Dar (%/month) *</label>
+        <input type="number" id="borrowerRate" step="any" class="w-full mt-1 p-2 border rounded-md" required>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-gray-700">Due Date *</label>
+        <input type="date" id="borrowerDueDate" class="w-full mt-1 p-2 border rounded-md" required>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-gray-700">Zamaanat (Collateral/Girvi)</label>
+        <textarea id="borrowerNotes" rows="2" class="w-full mt-1 p-2 border rounded-md"></textarea>
+      </div>
+
+      <button onclick="saveBorrower()" class="w-full bg-brand text-white py-2 rounded-lg font-bold">Save Khata</button>
+      <button id="deleteBtn" onclick="deleteBorrower()" class="w-full text-red-500 py-2 font-semibold hidden">Delete</button>
+    </div>
+  </div>
+
+  <!-- Bahi Khata Modal (Repayment) -->
+  <div id="paymentModal" class="hidden fixed inset-0 bg-white z-50 p-4">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="text-lg font-bold">Hisab Darj Karein</h3>
+      <button onclick="closePaymentModal()" class="text-xl">×</button>
+    </div>
+    <input type="hidden" id="paymentBorrowerId">
+
+    <div class="space-y-4">
+      <div>
+        <label class="block text-xs font-semibold text-gray-700">Amount Paid *</label>
+        <input type="number" id="paymentAmount" class="w-full mt-1 p-2 border rounded-md" required>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-gray-700">Bhugtaan Ka Prakar</label>
+        <select id="paymentType" class="w-full mt-1 p-2 border rounded-md">
+          <option value="interest">Sirf Byaj</option>
+          <option value="principal">Mool Dhan (Principal)</option>
+        </select>
+      </div>
+
+      <!-- DATE FIELD FOR BACKDATE FUNCTIONALITY -->
+      <div>
+        <label class="block text-xs font-semibold text-gray-700">Payment Tithi (Date)</label>
+        <input type="date" id="paymentDate" class="w-full mt-1 p-2 border rounded-md" required>
+      </div>
+
+      <button onclick="addPayment()" class="w-full bg-brand text-white py-2 rounded-lg font-bold">Entry Save Karein</button>
+    </div>
+
+    <!-- History list -->
+    <div class="mt-6 border-t pt-4">
+      <h4 class="text-xs font-semibold text-gray-500 mb-2">Bhugtaan Itihas</h4>
+      <div id="paymentHistoryList" class="space-y-2 max-h-48 overflow-y-auto">
+        <!-- populated via js -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Detail Modal -->
+  <div id="detailModal" class="hidden fixed inset-0 bg-white z-50 p-4 overflow-y-auto">
+    <div class="flex items-center justify-between mb-4 border-b pb-2">
+      <h3 class="text-lg font-bold" id="detailModalTitle">Kaise Hua?</h3>
+      <button onclick="closeDetailModal()" class="text-xl">×</button>
+    </div>
+    
+    <div class="space-y-4">
+      <div id="detailModalBody" class="p-3 bg-gray-50 rounded-lg text-xs space-y-1">
+        <!-- details injected -->
+      </div>
+
+      <div class="flex gap-2">
+        <button id="addPaymentBtn" class="flex-1 bg-darkbrand text-white py-2 rounded-lg font-bold">Hisab Darj Karein</button>
+        <button id="editBorrowerBtn" class="bg-gray-200 text-gray-800 px-4 py-2 rounded-lg font-bold">Edit</button>
+      </div>
+
+      <button onclick="generateShareText()" class="w-full border border-brand text-brand py-2 rounded-lg font-bold">Saajha Karein (Share)</button>
+    </div>
+  </div>
+
+  <!-- Reminder Modal -->
+  <div id="reminderModal" class="hidden fixed inset-0 bg-white z-50 p-4">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="text-lg font-bold">Due Khatay</h3>
+      <button onclick="closeReminderModal()" class="text-xl">×</button>
+    </div>
+    <div id="reminderList" class="space-y-2">
+      <!-- injected -->
+    </div>
+  </div>
+
+</div>
+
+<script>
+// STORAGE & APP STATE
+let borrowers = JSON.parse(localStorage.getItem('loansheet_borrowers')) || [];
+let activeFilter = 'all';
+let activeNav = 'accounts';
+let selectedBorrowerId = null;
+
+// RENDER APP
+function renderApp() {
+  renderBorrowerList();
+  updateReminderCount();
+  updateOverdueBanner();
+  updateSummary();
+}
+
+// BROWSER STORAGE SAVE
+function saveState() {
+  localStorage.setItem('loansheet_borrowers', JSON.stringify(borrowers));
+  renderApp();
+}
+
+function updateSummary() {
+  let given = 0;
+  let repaid = 0;
+  borrowers.forEach(b => {
+    given += b.amount;
+    repaid += b.repaid;
+  });
+  // Can be used if summary panel added in main view
+}
+
+// CALCULATE STATUS
+function getStatus(b) {
+  let interestDue = 0;
+  if(b.repaid < b.amount) {
+    let principalDue = b.amount - b.repaid;
+    interestDue = principalDue * (b.rate / 100);
+  } else {
+    // Interest is calculated on remaining balance
+    // Simple rough calculation based on last payment
+    let principalDue = Math.max(0, b.amount - b.repaid);
+    interestDue = principalDue * (b.rate / 100);
+  }
+
+  const dueDate = new Date(b.dueDate);
+  const now = new Date();
+  const diffTime = Math.ceil((dueDate - now) / (1000 * 60 * 60 * 24));
+  
+  const isOverdue = diffTime < 0 && b.repaid < b.amount;
+  const isDueSoon = diffTime >= 0 && diffTime <= 7 && b.repaid < b.amount;
+  const isPaidOff = b.repaid >= b.amount;
+
+  return { isOverdue, isDueSoon, isPaidOff, interestDue, balance: b.amount - b.repaid };
+}
+
+function updateOverdueBanner() {
+  const banner = document.getElementById('overdueBanner');
+  let overdueCount = 0;
+  borrowers.forEach(b => {
+    if(getStatus(b).isOverdue) {
+      overdueCount++;
+    }
+  });
+
+  if (overdueCount > 0) {
+    banner.classList.remove('hidden');
+  } else {
+    banner.classList.add('hidden');
+  }
+}
+
+function updateReminderCount() {
+  const badge = document.getElementById('reminder-badge');
+  let overdueCount = 0;
+  borrowers.forEach(b => {
+    if(getStatus(b).isOverdue) overdueCount++;
+  });
+
+  if (overdueCount > 0) {
+    badge.innerText = overdueCount;
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+}
+
+function renderBorrowerList() {
+  const list = document.getElementById('document.getElementById('searchInput').value.toLowerCase();
+  
+  list.innerHTML = '';
+
+  let overdueCount = 0;
+
+  const filtered = borrowers.filter(b => {
+    const status = getStatus(b);
+    if (status.isOverdue) overdueCount++;
+
+    const matchesSearch = b.name.toLowerCase().includes(search);
+    if (!matchesSearch) return false;
+
+    if (activeFilter === 'active') return !status.isPaidOff;
+    if (activeFilter === 'dueSoon') return status.isDueSoon;
+    if (activeFilter === 'overdue') return status.isOverdue;
+    if (activeFilter === 'paidOff') return status.isPaidOff;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    list.innerHTML = `<div class="p-8 text-center text-gray-500 text-xs">Koi Record Nahi Mila</div>`;
+    return;
+  }
+
+  filtered.forEach(b => {
+    const status = getStatus(b);
+    const card = document.createElement('div');
+    card.className = "bg-white p-4 rounded-xl border border-gray-100 flex items-center justify-between";
+    card.onclick = () => openDetailModal(b.id);
+
+    let statusBadge = '';
+    if(status.isOverdue) statusBadge = `<span class="px-2 py-0.5 rounded text-[10px] bg-red-100 text-red-600 font-bold ml-1">Overdue</span>`;
+    else if(status.isDueSoon) statusBadge = `<span class="px-2 py-0.5 rounded text-[10px] bg-yellow-100 text-yellow-600 font-bold ml-1">Due Soon</span>`;
+    else if(status.isPaidOff) statusBadge = `<span class="px-2 py-0.5 rounded text-[10px] bg-green-100 text-green-600 font-bold ml-1">Paid Off</span>`;
+
+    card.innerHTML = `
+      <div>
+        <div class="font-bold text-sm flex items-center">
+          ${b.name}
+          ${statusBadge}
+        </div>
+        <div class="text-xs text-gray-500 mt-1">
+          Baki: ₹${status.balance} • ${b.rate}%/mo
+        </div>
+      </div>
+      <div>
+        <i class="fa-solid fa-chevron-right text-gray-300"></i>
+      </div>
+    `;
+    list.appendChild(card);
+  });
+}
+
+function filterBy(type) {
+  activeFilter = type;
+  document.querySelectorAll('.filter-btn').forEach(btn => {
+    btn.classList.remove('active', 'bg-brand', 'text-white');
+    if(btn.getAttribute('data-filter') === type) {
+      btn.classList.add('active', 'bg-brand', 'text-white');
+    }
+  });
+  renderApp();
+}
+
+// MODALS
+function openBorrowerModal(id = null) {
+  const modal = document.getElementById('borrowerModal');
+  const deleteBtn = document.getElementById('deleteBtn');
+  
+  if(id) {
+    const b = borrowers.find(x => x.id === id);
+    document.getElementById('modalTitle').innerText = 'Editt Khata';
+    document.getElementById('borrowerId').value = b.id;
+    document.getElementById('borrowerName').value = b.name;
+    document.getElementById('borrowerAmount').value = b.amount;
+    document.getElementById('borrowerRate').value = b.rate;
+    document.getElementById('borrowerDueDate').value = b.dueDate;
+    document.getElementById('borrowerNotes').value = b.notes || '';
+    deleteBtn.classList.remove('hidden');
+  } else {
+    document.getElementById('modalTitle').innerText = 'Naya Khata';
+    document.getElementById('borrowerId').value = '';
+    document.getElementById('borrowerName').value = '';
+    document.getElementById('borrowerAmount').value = '';
+    document.getElementById('borrowerRate').value = '2';
+    document.getElementById('borrowerDueDate').value = '';
+    document.getElementById('borrowerNotes').value = '';
+    deleteBtn.classList.add('hidden');
+  }
+  
+  modal.classList.remove('hidden');
+}
+
+function closeBorrowerModal() {
+  document.getElementById('borrowerModal').classList.add('hidden');
+}
+
+function openPaymentModal(borrowerId) {
+  selectedBorrowerId = borrowerId;
+  closeDetailModal();
+
+  const modal = document.getElementById('paymentModal');
+  document.getElementById('paymentBorrowerId').value = borrowerId;
+  document.getElementById('paymentAmount').value = '';
+  
+  // DEFAULT TO TODAY, BACKDATABLE
+  document.getElementById('paymentDate').valueAsDate = new Date();
+
+  renderPaymentHistory(borrowerId);
+  modal.classList.remove('hidden');
+}
+
+function closePaymentModal() {
+  document.getElementById('paymentModal').classList.add('hidden');
+}
+
+function renderPaymentHistory(borrowerId) {
+  const list = document.getElementById('paymentHistoryList');
+  const b = borrowers.find(x => x.id === borrowerId);
+  
+  if(!b.payments || b.payments.length === 0) {
+    list.innerHTML = `<div class="text-xs text-gray-400">Koi itihas nahi hai</div>`;
+    return;
+  }
+
+  list.innerHTML = b.payments.map(p => `
+    <div class="flex justify-between text-xs p-2 bg-gray-50 rounded border">
+      <div>
+        <span class="font-bold">₹${p.amount}</span>
+        <span class="text-gray-500 ml-1 capitalize">(${p.type})</span>
+      </div>
+      <div class="text-gray-400">${p.date}</div>
+    </div>
+  `).join('');
+}
+
+function addPayment() {
+  const borrowerId = document.getElementById('paymentBorrowerId').value;
+  const amt = parseFloat(document.getElementById('paymentAmount').value);
+  const type = document.getElementById('paymentType').value;
+  const date = document.getElementById('paymentDate').value;
+
+  if (!amt || amt <= 0 || !date) return;
+
+  const b = borrowers.find(p => p.id === borrowerId);
+  if(!b.payments) b.payments = [];
+
+  b.payments.push({
+    amount: amt,
+    type: type,
+    date: date,
+    id: Date.now()
+  });
+
+  if(type === 'principal') {
+    b.repaid += amt;
+  }
+  
+  saveState();
+  closePaymentModal();
+}
+
+function saveBorrower() {
+  const id = document.getElementById('borrowerId').value;
+  const name = document.getElementById('borrowerName').value;
+  const amount = parseFloat(document.getElementById('borrowerAmount').value);
+  const rate = parseFloat(document.getElementById('borrowerRate').value);
+  const dueDate = document.getElementById('borrowerDueDate').value;
+  const notes = document.getElementById('borrowerNotes').value;
+
+  if (!name || isNaN(amount) || isNaN(rate) || !dueDate) {
+    alert("Kripya sabhi jaruri fields bharein");
+    return;
+  }
+
+  if (id) {
+    const idx = borrowers.findIndex(x => x.id === id);
+    borrowers[idx].name = name;
+    borrowers[idx].amount = amount;
+    borrowers[idx].rate = rate;
+    borrowers[idx].dueDate = dueDate;
+    borrowers[idx].notes = notes;
+  } else {
+    borrowers.push({
+      id: Date.now().toString(),
+      name,
+      amount,
+      rate,
+      dueDate,
+      notes,
+      repaid: 0
+    });
+  }
+
+  saveState();
+  closeBorrowerModal();
+}
+
+function saveState() {
+  localStorage.setItem('loansheet_borrowers', JSON.stringify(borrowers));
+  renderApp();
+}
+
+function renderReminderModal() {
+  const list = document.getElementById('reminderList');
+  list.innerHTML = '';
+  const due = borrowers.filter(b => getStatus(b).isOverdue);
+
+  if(due.length === 0) {
+    list.innerHTML = `<div class="p-8 text-center text-gray-500 text-xs">Sabhi khatay sahi samay par hain</div>`;
+    return;
+  }
+
+  due.forEach(b => {
+    const card = document.createElement('div');
+    card.className = "p-3 bg-red-50 border border-red-200 rounded-lg flex justify-between items-center";
+    card.innerHTML = `
+      <div>
+        <div class="font-bold text-xs">${b.name}</div>
+        <div class="text-[10px] text-red-500">Due: ${b.dueDate}</div>
+      </div>
+      <button onclick="openPaymentModal('${b.id}')" class="text-xs font-bold text-red-600 underline">Hisab Karein</button>
+    `;
+    list.appendChild(card);
+  });
+}
+
+function openReminderModal() {
+  renderReminderModal();
+  document.getElementById('reminderModal').classList.remove('hidden');
+}
+
+function closeReminderModal() {
+  document.getElementById('reminderModal').classList.add('hidden');
+}
+
+function openDetailModal(id) {
+  const b = borrowers.find(x => x.id === id);
+  const status = getStatus(b);
+  selectedBorrowerId = id;
+
+  document.getElementById('detailModalTitle').innerText = b.name;
+  
+  let notesHtml = b.notes ? `<div class="mb-2"><strong>Zamaanat/Girvi:</strong><br>${b.notes}</div>` : '';
+
+  document.getElementById('detailModalBody').innerHTML = `
+    ${notesHtml}
+    <div class="grid grid-cols-2 gap-2 mt-2 pt-2 border-t">
+      <div><strong>Mul Dhan:</strong> ₹${b.amount}</div>
+      <div><strong>Baki:</strong> ₹${status.balance}</div>
+      <div><strong>Byaj Dar:</strong> ${b.rate}%/mo</div>
+      <div><strong>Due Date:</strong> ${b.dueDate}</div>
+    </div>
+  `;
+
+  document.getElementById('addPaymentBtn').onclick = () => openPaymentModal(b.id);
+  document.getElementById('editBorrowerBtn').onclick = () => openBorrowerModal(b.id);
+
+  document.getElementById('detailModal').classList.remove('hidden');
+}
+
+function closeDetailModal() {
+  document.getElementById('detailModal').classList.add('hidden');
+}
+
+function deleteBorrower() {
+  const id = document.getElementById('borrowerId').value;
+  if(confirm('Kya aap ye khata delete karna chahte hain?')) {
+    borrowers = borrowers.filter(x => x.id !== id);
+    saveState();
+    closeBorrowerModal();
+  }
+}
+
+// NAVIGATION
+function switchNav(tab) {
+  activeNav = tab;
+  document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+  document.getElementById(`nav-${tab}`).classList.add('active');
+
+  if(tab === 'accounts') {
+    document.getElementById('tab-accounts').classList.remove('hidden');
+    document.getElementById('tab-calculator').classList.add('hidden');
+  } else {
+    document.getElementById('tab-accounts').classList.add('hidden');
+    document.getElementById('tab-calculator').classList.remove('hidden');
+  }
+}
+
+// CALCULATORS LOGIC
+function switchCalcTab(tab) {
+  document.querySelectorAll('.calc-sub-tab').forEach(b => b.classList.remove('active', 'bg-brand'));
+  document.querySelectorAll('.calc-panel').forEach(p => p.classList.add('hidden'));
+
+  document.getElementById(`calc-${tab}`).classList.remove('hidden');
+  event.target.classList.add('active', 'bg-brand');
+}
+
+function calculateEMI() {
+  const p = parseFloat(document.getElementById('emiPrincipal').value);
+  const annualRate = parseFloat(document.getElementById('emiRate').value);
+  const months = parseFloat(document.getElementById('emiMonths').value);
+
+  if(!p || !rate || !months) return;
+
+  const r = annualRate / 12 / 100;
+  const emi = p * r * Math.pow(1 + r, months) / (Math.pow(1 + r, months) - 1);
+  const totalPayment = emi * months;
+  const totalInterest = totalPayment - p;
+
+  document.getElementById('emiResult').innerText = `₹${Math.round(emi).toLocaleString('en-IN')}`;
+  document.getElementById('emiTotalInterest').innerText = `₹${Math.round(totalInterest).toLocaleString('en-IN')}`;
+  document.getElementById('emiTotalPayment').innerText = `₹${Math.round(totalPayment).toLocaleString('en-IN')}`;
+}
+
+function calculateSIP() {
+  const p = parseFloat(document.getElementById('sipAmount').value);
+  const annualRate = parseFloat(document.getElementById('sipRate').value);
+  const years = parseFloat(document.getElementById('sipYears').value);
+
+  if(!p || !annualRate || !years) return;
+
+  const i = annualRate / 12 / 100;
+  const n = years * 12;
+  const maturity = p * ((Math.pow(1 + i, n) - 1) / i) * (1 + i);
+  const invested = p * n;
+  const returns = maturity - invested;
+
+  document.getElementById('sipInvested').innerText = `₹${Math.round(invested).toLocaleString('en-IN')}`;
+  document.getElementById('sipReturns').innerText = `₹${Math.round(returns).toLocaleString('en-IN')}`;
+  document.getElementById('sipTotal').innerText = `₹${Math.round(maturity).toLocaleString('en-IN')}`;
+}
+
+function calculateLumpsum() {
+  const p = parseFloat(document.getElementById('lumpAmount').value);
+  const annualRate = parseFloat(document.getElementById('lumpRate').value);
+  const years = parseFloat(document.getElementById('lumpYears').value);
+
+  if(!p || !annualRate || !years) return;
+
+  const total = p * Math.pow((1 + annualRate/100), years);
+  const returns = total - p;
+
+  document.getElementById('lumpInvested').innerText = `₹${Math.round(p).toLocaleString('en-IN')}`;
+  document.getElementById('lumpReturns').innerText = `₹${Math.round(returns).toLocaleString('en-IN')}`;
+  document.getElementById('lumpTotal').innerText = `₹${Math.round(total).toLocaleString('en-IN')}`;
+}
+
+function startVoiceInput() {
+  if ('webkitSpeechRecognition' in window) {
+    const recognition = new webkitSpeechRecognition();
+    recognition.lang = 'hi-IN';
+    recognition.onresult = function(event) {
+      document.getElementById('searchInput').value = event.results[0][0].transcript;
+      renderApp();
+    };
+    recognition.start();
+  } else {
+    alert("Voice search supported nahi hai");
+  }
+}
+
+function generateShareText() {
+  if(!selectedBorrowerId) return;
+  const b = borrowers.find(x => x.id === selectedBorrowerId);
+  const status = getStatus(b);
+  const text = `LoanSheet Update:\nNaam: ${b.name}\nMul Dhan: ₹${b.amount}\nBaki: ₹${status.balance}\nKripya samay par bhugtaan karein.`;
+
+  if (navigator.share) {
+    navigator.share({ text }).catch(() => {});
+  } else {
+    navigator.clipboard.writeText(text);
+    alert("Copied to clipboard");
+  }
+}
+
+// INITIALIZE
+renderApp();
+</script>
+</body>
+</html>
